@@ -177,6 +177,15 @@
 <dialog id="prompt-dialog" aria-labelledby="prompt-heading">
   <div class="dialog-body">
     <h2 id="prompt-heading">Prompt für den Chat</h2>
+    <fieldset>
+      <legend>Plattformen für diese Auswahl</legend>
+      <div class="actions">
+        <label class="check"><input type="checkbox" data-prompt-platform="ps" checked> PlayStation</label>
+        <label class="check"><input type="checkbox" data-prompt-platform="pc" checked> PC</label>
+        <label class="check"><input type="checkbox" data-prompt-platform="switch" checked> Switch</label>
+      </div>
+      <small id="prompt-count" role="status"></small>
+    </fieldset>
     <label>Feedback zum letzten Spiel oder Hinweise für heute (optional)
       <textarea id="context" rows="3" placeholder="Was hat dir gefallen? Was wäre jetzt ein guter Wechsel?"></textarea>
     </label>
@@ -184,7 +193,7 @@
       <label>Ausschluss (optional) <input id="prompt-exclude" placeholder="z. B. Star Wars Outlaws"></label>
       <label>Weitere Titel nur im Sale (optional) <input id="prompt-sale" placeholder="z. B. Pragmata"></label>
     </div>
-    <small>Markierte Wunschlistentitel aus der passenden Plattform- und Titelsuche erscheinen unter „Wenn im Sale“.</small>
+    <small>Markierte Wunschlistentitel für die gewählten Plattformen erscheinen unter „Wenn im Sale“.</small>
     <label>Vorschau <textarea id="prompt-text" rows="10" readonly></textarea></label>
     <div class="actions">
       <button class="primary" id="copy">Prompt kopieren</button>
@@ -237,6 +246,7 @@ const usd = new Intl.NumberFormat("de-DE", { style: "currency", currency: "USD" 
 const form = $("game-form");
 const fields = form.elements;
 const viewButtons = [...document.querySelectorAll("[data-view]")];
+const promptPlatforms = [...document.querySelectorAll("[data-prompt-platform]")];
 let games = [];
 let view = "play";
 let editingId = null;
@@ -333,10 +343,9 @@ function save(next, message, replaceUnreadable = false) {
   render();
 }
 
-function matchesTitleAndPlatform(game) {
+function matchesTitleFilter(game) {
   const query = $("search").value.trim().toLocaleLowerCase("de");
-  const platform = $("platform").value;
-  return (!platform || game.platform === platform) && game.title.toLocaleLowerCase("de").includes(query);
+  return game.title.toLocaleLowerCase("de").includes(query);
 }
 
 function isPlayableStatus(game) {
@@ -345,10 +354,12 @@ function isPlayableStatus(game) {
 
 function visibleGames() {
   const status = $("status").value;
+  const platform = $("platform").value;
   return games.filter((game) => {
     if (view === "play" && (game.ownership !== "owned" || !isPlayableStatus(game))) return false;
     if (view === "wish" && game.ownership !== "wish") return false;
-    return matchesTitleAndPlatform(game) && (!status || game.status === status);
+    return matchesTitleFilter(game) && (!platform || game.platform === platform) &&
+      (!status || game.status === status);
   }).sort((a, b) => a.title.localeCompare(b.title, "de"));
 }
 
@@ -365,7 +376,7 @@ function render() {
   const list = visibleGames();
   for (const button of viewButtons) button.setAttribute("aria-pressed", String(button.dataset.view === view));
   $("count").textContent = list.length === 1 ? "1 Spiel" : list.length + " Spiele";
-  const hasCandidates = list.some((game) => game.ownership === "owned" && isPlayableStatus(game));
+  const hasCandidates = view !== "wish" && promptCandidates(Object.keys(platforms)).length > 0;
   $("open-prompt").disabled = !hasCandidates;
   $("open-prompt").title = hasCandidates ? "" : "In dieser Ansicht ist kein spielbarer Titel im Besitz.";
   const cards = $("cards");
@@ -417,6 +428,9 @@ function render() {
       details.hidden = false;
       const comparison = card.querySelector(".compare-link");
       comparison.hidden = false;
+      const comparisonUrl = new URL("/search", "https://www.dekudeals.com");
+      comparisonUrl.search = new URLSearchParams({ q: game.title, country: "de" });
+      comparison.href = comparisonUrl.href;
       comparison.setAttribute("aria-label", "Deutsche Preise für " + game.title + " bei Deku Deals nachschlagen");
       if (game.platform === "pc") {
         const button = card.querySelector(".price-check");
@@ -455,8 +469,25 @@ function showCover(image, cover, preferred = "") {
   image.hidden = false;
 }
 
+function lookupRank(gameTitle, query) {
+  const title = normalizedTitle(gameTitle);
+  if (title === query) return 0;
+  if (title.startsWith(query) || title.replace(/^the /, "").startsWith(query)) return 1;
+  const words = title.split(" ");
+  return query.split(" ").every((term) => words.some((word) => word.startsWith(term))) ? 2 : Infinity;
+}
+
+function isGameArticle(page) {
+  if (typeof page.title !== "string" || /^(?:list of|lists of|liste |category:)/i.test(page.title) ||
+    /\(disambiguation\)$/i.test(page.title)) return false;
+  const description = page.description ?? "";
+  if (/^(?:comprehensive |complete |chronological )?(?:list|index|overview)\b|^(?:series|franchise|disambiguation)\b|(?:video games?|media|multimedia)\s+(?:series|franchise)\b/i.test(description)) return false;
+  const gameMedium = /video games?|computer game|arcade game|videospiel/i;
+  return description ? gameMedium.test(description) : gameMedium.test(page.excerpt ?? "");
+}
+
 async function searchPc(title, signal) {
-  const data = await getJson(cheapShark, { title, limit: "6" }, signal);
+  const data = await getJson(cheapShark, { title, limit: "12" }, signal);
   return data.filter((game) => typeof game.external === "string" && game.external.length <= 160)
     .map((game) => ({
       title: game.external,
@@ -467,18 +498,19 @@ async function searchPc(title, signal) {
 }
 
 async function searchWikipedia(title, signal) {
-  const data = await getJson(wikipedia, { q: title + " video game", limit: "12" }, signal);
+  const data = await getJson(wikipedia, { q: title + " video game", limit: "20" }, signal);
   const query = normalizedTitle(title);
   const matches = (data.pages ?? [])
-    .filter((page) => typeof page.title === "string" && normalizedTitle(page.title).includes(query) &&
-      /video game|computer game|arcade game|videospiel/i.test(page.description ?? page.excerpt ?? ""))
+    .filter((page) => isGameArticle(page) && Number.isFinite(lookupRank(page.title, query)))
     .map((page) => ({
       title: page.title.replace(/ \(\d{4} video game\)$| \(video game\)$/i, ""),
       cover: safeImage(page.thumbnail?.url?.replace(/^\/\//, "https://")),
       wikiPhotoPage: providerId(String(page.id)),
       source: page.description ? "Wikipedia · " + page.description : "Wikipedia",
+      upcoming: /^upcoming\b/i.test(page.description ?? ""),
     }))
     .filter((match) => match.title.length <= 160)
+    .sort((a, b) => lookupRank(a.title, query) - lookupRank(b.title, query) || Number(a.upcoming) - Number(b.upcoming))
     .slice(0, 7);
   const missing = matches.filter((match) => !match.cover && match.wikiPhotoPage);
   if (!missing.length) return matches;
@@ -559,7 +591,13 @@ function scheduleLookup() {
         else if (!first.cover && match.cover) matches.set(name, { ...first, cover: match.cover, wikiPhotoPage: match.wikiPhotoPage });
       }
     }
-    const suggestions = [...matches.values()].slice(0, 7);
+    const query = normalizedTitle(title);
+    const suggestions = [...matches.values()]
+      .map((match) => ({ match, rank: lookupRank(match.title, query) }))
+      .filter(({ rank }) => Number.isFinite(rank))
+      .sort((a, b) => a.rank - b.rank || Number(Boolean(a.match.upcoming)) - Number(Boolean(b.match.upcoming)))
+      .slice(0, 7)
+      .map(({ match }) => match);
     suggestions.forEach(offerMatch);
     $("lookup-results").hidden = !suggestions.length;
     $("lookup-status").textContent = suggestions.length ? "Wähle einen Treffer für Titel und Spielbild." :
@@ -674,13 +712,29 @@ $("delete-game").addEventListener("click", () => {
   }
 });
 
+function promptCandidates(selectedPlatforms) {
+  const status = $("status").value;
+  return games.filter((game) => game.ownership === "owned" && isPlayableStatus(game) &&
+    matchesTitleFilter(game) && selectedPlatforms.includes(game.platform) && (!status || game.status === status))
+    .sort((a, b) => a.title.localeCompare(b.title, "de"));
+}
+
 function updatePrompt() {
+  const selectedPlatforms = promptPlatforms.filter((input) => input.checked).map((input) => input.dataset.promptPlatform);
+  const candidates = promptCandidates(selectedPlatforms);
+  $("prompt-count").textContent = candidates.length === 1 ? "1 Kandidat" :
+    candidates.length ? candidates.length + " Kandidaten" : "Für diese Plattformauswahl gibt es keine Kandidaten.";
+  $("copy").disabled = !candidates.length;
+  $("copy-feedback").textContent = "";
+  if (!candidates.length) {
+    $("prompt-text").value = "";
+    return;
+  }
   const context = $("context").value.trim();
   const excluded = $("prompt-exclude").value.trim() || "/";
   const saleNotes = $("prompt-sale").value.trim();
-  const candidates = visibleGames().filter((game) => game.ownership === "owned" && isPlayableStatus(game));
   const saleGames = games.filter((game) => game.ownership === "wish" && isPlayableStatus(game) &&
-    (game.saleOnly || game.target !== null) && matchesTitleAndPlatform(game))
+    (game.saleOnly || game.target !== null) && matchesTitleFilter(game) && selectedPlatforms.includes(game.platform))
     .sort((a, b) => a.title.localeCompare(b.title, "de"));
   const saleTitles = saleGames.map((game) => {
     const requirements = game.target === null ? "" : " · höchstens " + money.format(game.target);
@@ -690,6 +744,7 @@ function updatePrompt() {
 
   const lines = [
     "Das ist eine aktualisierte Liste. Suche das nächste Spiel aus.",
+    "Verwende ausschließlich diese Plattformen: " + selectedPlatforms.map((id) => platforms[id]).join(", ") + ".",
     "",
     "Meta-Regeln:",
     "• Versuche einen bewussten Wechsel im Fokus zum vorherigen Spiel zu wählen (z. B. Genre, Spieltempo, Perspektive, kognitive Belastung, emotionaler Ton).",
@@ -728,7 +783,6 @@ function updatePrompt() {
   }
   if (context) lines.unshift(context, "");
   $("prompt-text").value = lines.join("\n");
-  $("copy-feedback").textContent = "";
 }
 
 $("add").addEventListener("click", () => openEditor());
@@ -738,11 +792,14 @@ fields.title.addEventListener("input", scheduleLookup);
 fields.platform.addEventListener("change", scheduleLookup);
 $("editor").addEventListener("close", resetLookup);
 $("open-prompt").addEventListener("click", () => {
+  const platform = $("platform").value;
+  for (const input of promptPlatforms) input.checked = !platform || input.dataset.promptPlatform === platform;
   updatePrompt();
   $("prompt-dialog").showModal();
 });
 $("close-prompt").addEventListener("click", () => $("prompt-dialog").close());
 for (const id of ["context", "prompt-exclude", "prompt-sale"]) $(id).addEventListener("input", updatePrompt);
+for (const input of promptPlatforms) input.addEventListener("change", updatePrompt);
 $("copy").addEventListener("click", async () => {
   try {
     await navigator.clipboard.writeText($("prompt-text").value);
