@@ -35,6 +35,15 @@
   article p { margin:0; }
   .card-top { justify-content:space-between; }
   .card-actions { margin-top:auto; padding-top:.35rem; }
+  .cover { display:block; width:100%; aspect-ratio:16/9; object-fit:contain; border-radius:.4rem; background:var(--paper); }
+  .cover-credit { font-size:.8rem; align-self:flex-start; }
+  .lookup { display:grid; gap:.3rem; }
+  .lookup-list { display:grid; gap:.3rem; margin:0; padding:0; list-style:none; max-height:15rem; overflow:auto; }
+  .lookup-list button { width:100%; display:flex; align-items:center; gap:.6rem; text-align:left; }
+  .lookup-list small { display:block; font-weight:normal; }
+  .lookup-list img { width:2.5rem; height:2.5rem; object-fit:contain; }
+  .quote { font-size:.9rem; }
+  .shop-actions a { font-size:.9rem; }
   .badge { background:var(--wash); color:var(--accent); border-radius:1rem; padding:.15rem .55rem; font-size:.84rem; }
   a { color:var(--accent); }
   .empty { padding:2rem; }
@@ -94,7 +103,12 @@
 <dialog id="editor" aria-labelledby="editor-heading">
   <form id="game-form">
     <h2 id="editor-heading">Spiel hinzufügen</h2>
-    <label>Titel <input name="title" required maxlength="160" autofocus></label>
+    <label>Titel <input name="title" required maxlength="160" autocomplete="off" aria-describedby="lookup-hint" autofocus></label>
+    <div class="lookup">
+      <small id="lookup-hint">Ab drei Zeichen wird der Suchbegriff an die Spiele-Suche gesendet. Du kannst den Titel auch direkt speichern.</small>
+      <small id="lookup-status" role="status"></small>
+      <ul class="lookup-list" id="lookup-results" aria-label="Titelvorschläge" hidden></ul>
+    </div>
     <div class="pair">
       <label>Plattform <select name="platform" required></select></label>
       <label>Spielstatus <select name="status" required></select></label>
@@ -121,9 +135,14 @@
 <dialog id="prompt-dialog" aria-labelledby="prompt-heading">
   <div class="dialog-body">
     <h2 id="prompt-heading">Prompt für den Chat</h2>
-    <label>Dein Kontext für heute (optional)
-      <textarea id="context" rows="2" placeholder="Heute hätte ich gern etwas Kürzeres."></textarea>
+    <label>Feedback zum letzten Spiel oder Hinweise für heute (optional)
+      <textarea id="context" rows="3" placeholder="Was hat dir gefallen? Was wäre jetzt ein guter Wechsel?"></textarea>
     </label>
+    <div class="pair">
+      <label>Ausschluss (optional) <input id="prompt-exclude" placeholder="z. B. Star Wars Outlaws"></label>
+      <label>Weitere Titel nur im Sale (optional) <input id="prompt-sale" placeholder="z. B. Pragmata"></label>
+    </div>
+    <small>Markierte Wunschlistentitel aus der passenden Plattform- und Titelsuche erscheinen unter „Wenn im Sale“.</small>
     <label>Vorschau <textarea id="prompt-text" rows="10" readonly></textarea></label>
     <div class="actions">
       <button class="primary" id="copy">Prompt kopieren</button>
@@ -135,14 +154,21 @@
 
 <template id="card">
   <article>
+    <img class="cover" alt="" loading="lazy" referrerpolicy="no-referrer" hidden>
+    <a class="muted cover-credit" target="_blank" rel="noopener noreferrer" hidden>Bildquelle</a>
     <div class="card-top"><span class="badge"></span><span class="muted card-ownership"></span></div>
     <h3></h3>
     <p class="card-status"></p>
     <p class="muted card-purchase" hidden></p>
     <div class="actions card-actions">
       <button class="edit">Bearbeiten</button>
-      <a target="_blank" rel="noopener noreferrer" hidden>Zum Shop</a>
+      <a class="shop-link" target="_blank" rel="noopener noreferrer" hidden>Zum Shop</a>
     </div>
+    <div class="actions shop-actions" hidden>
+      <button class="price-check" hidden>US-Preise abrufen</button>
+      <a class="compare-link" href="https://www.dekudeals.com/?country=de" target="_blank" rel="noopener noreferrer">Deku Deals (DE)</a>
+    </div>
+    <p class="quote muted" role="status" hidden></p>
   </article>
 </template>
 
@@ -154,12 +180,18 @@ const statuses = { open: "Offen", started: "Angefangen", done: "Fertig", dropped
 const ownershipLabels = { owned: "Im Besitz", wish: "Wunschliste" };
 const money = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
 const key = "spieleauswahl.v1";
+const cheapShark = "https://www.cheapshark.com/api/1.0/games";
+const wikipedia = "https://en.wikipedia.org/w/rest.php/v1/search/page";
+const usd = new Intl.NumberFormat("de-DE", { style: "currency", currency: "USD" });
 const form = $("game-form");
 const fields = form.elements;
 const viewButtons = [...document.querySelectorAll("[data-view]")];
 let games = [];
 let view = "play";
 let editingId = null;
+let gameMatch = null;
+let lookupTimer;
+let lookupRequest;
 
 function addOptions(select, options) {
   for (const [value, label] of Object.entries(options)) select.add(new Option(label, value));
@@ -179,6 +211,24 @@ function isShopUrl(value) {
   }
 }
 
+function normalizedTitle(title) {
+  return title.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+function safeImage(value) {
+  try {
+    const url = new URL(value);
+    const hosts = ["upload.wikimedia.org", "steamstatic.com", "steamcdn-a.akamaihd.net", "steampowered.com"];
+    return url.protocol === "https:" && hosts.some((host) => url.hostname === host || url.hostname.endsWith("." + host)) ? url.href : "";
+  } catch {
+    return "";
+  }
+}
+
+function providerId(value) {
+  return typeof value === "string" && /^\d{1,15}$/.test(value) ? value : "";
+}
+
 function parseBackup(raw) {
   const data = JSON.parse(raw);
   if (!data || data.version !== 1 || !Array.isArray(data.games)) throw new Error("Unbekanntes Backup-Format.");
@@ -195,7 +245,12 @@ function parseBackup(raw) {
     }
     ids.add(game.id);
     const { id, title, platform, status, ownership, saleOnly, target, price, url } = game;
-    return { id, title, platform, status, ownership, saleOnly, target, price, url };
+    return {
+      id, title, platform, status, ownership, saleOnly, target, price, url,
+      cover: safeImage(game.cover),
+      wikiPhotoPage: providerId(game.wikiPhotoPage),
+      cheapSharkId: platform === "pc" ? providerId(game.cheapSharkId) : "",
+    };
   });
 }
 
@@ -227,15 +282,22 @@ function save(next, message, replaceUnreadable = false) {
   render();
 }
 
-function visibleGames() {
+function matchesTitleAndPlatform(game) {
   const query = $("search").value.trim().toLocaleLowerCase("de");
   const platform = $("platform").value;
+  return (!platform || game.platform === platform) && game.title.toLocaleLowerCase("de").includes(query);
+}
+
+function isPlayableStatus(game) {
+  return game.status === "open" || game.status === "started";
+}
+
+function visibleGames() {
   const status = $("status").value;
   return games.filter((game) => {
-    if (view === "play" && (game.ownership !== "owned" || !["open", "started"].includes(game.status))) return false;
+    if (view === "play" && (game.ownership !== "owned" || !isPlayableStatus(game))) return false;
     if (view === "wish" && game.ownership !== "wish") return false;
-    return (!platform || game.platform === platform) && (!status || game.status === status) &&
-      game.title.toLocaleLowerCase("de").includes(query);
+    return matchesTitleAndPlatform(game) && (!status || game.status === status);
   }).sort((a, b) => a.title.localeCompare(b.title, "de"));
 }
 
@@ -252,7 +314,9 @@ function render() {
   const list = visibleGames();
   for (const button of viewButtons) button.setAttribute("aria-pressed", String(button.dataset.view === view));
   $("count").textContent = list.length === 1 ? "1 Spiel" : list.length + " Spiele";
-  $("open-prompt").disabled = list.length === 0;
+  const hasCandidates = list.some((game) => game.ownership === "owned" && isPlayableStatus(game));
+  $("open-prompt").disabled = !hasCandidates;
+  $("open-prompt").title = hasCandidates ? "" : "In dieser Ansicht ist kein spielbarer Titel im Besitz.";
   const cards = $("cards");
   cards.replaceChildren();
   if (!list.length) {
@@ -276,12 +340,186 @@ function render() {
     const edit = card.querySelector(".edit");
     edit.setAttribute("aria-label", game.title + " bearbeiten");
     edit.addEventListener("click", () => openEditor(game));
+    if (game.cover) {
+      const image = card.querySelector(".cover");
+      showCover(image, game.cover);
+      if (game.wikiPhotoPage) {
+        const credit = card.querySelector(".cover-credit");
+        credit.href = "https://en.wikipedia.org/?curid=" + game.wikiPhotoPage;
+        credit.hidden = false;
+        image.addEventListener("error", () => { credit.hidden = true; }, { once: true });
+      }
+    }
     if (game.url) {
-      const link = card.querySelector("a");
+      const link = card.querySelector(".shop-link");
       link.href = game.url;
       link.hidden = false;
     }
+    if (game.ownership === "wish") {
+      card.querySelector(".shop-actions").hidden = false;
+      card.querySelector(".compare-link").setAttribute("aria-label", "Deutsche Preise für " + game.title + " bei Deku Deals nachschlagen");
+      if (game.platform === "pc") {
+        const button = card.querySelector(".price-check");
+        const quote = card.querySelector(".quote");
+        button.hidden = false;
+        button.addEventListener("click", () => loadPrice(game, button, quote));
+      }
+    }
     cards.append(card);
+  }
+}
+
+async function getJson(endpoint, params, signal = AbortSignal.timeout(8000)) {
+  const url = new URL(endpoint);
+  url.search = new URLSearchParams(params);
+  const response = await fetch(url, { signal, credentials: "omit", referrerPolicy: "no-referrer" });
+  if (!response.ok) throw new Error("HTTP " + response.status);
+  const json = await response.json();
+  if (json?.error) throw new Error("Fehler beim Anbieter");
+  return json;
+}
+
+function showCover(image, cover) {
+  image.addEventListener("error", () => { image.hidden = true; }, { once: true });
+  image.src = cover;
+  image.hidden = false;
+}
+
+async function searchPc(title, signal) {
+  const data = await getJson(cheapShark, { title, limit: "6" }, signal);
+  return data.filter((game) => typeof game.external === "string" && game.external.length <= 160)
+    .map((game) => ({
+      title: game.external,
+      cover: safeImage(game.thumb),
+      cheapSharkId: providerId(game.gameID),
+      source: "CheapShark · PC",
+    }));
+}
+
+async function searchWikipedia(title, signal) {
+  const data = await getJson(wikipedia, { q: title + " video game", limit: "12" }, signal);
+  const query = normalizedTitle(title);
+  return (data.pages ?? [])
+    .filter((page) => typeof page.title === "string" && normalizedTitle(page.title).includes(query) &&
+      /video game|computer game|arcade game|videospiel/i.test(page.description ?? page.excerpt ?? ""))
+    .map((page) => ({
+      title: page.title.replace(/ \(\d{4} video game\)$| \(video game\)$/i, ""),
+      cover: safeImage(page.thumbnail?.url?.replace(/^\/\//, "https://")),
+      wikiPhotoPage: providerId(String(page.id)),
+      source: page.description ? "Wikipedia · " + page.description : "Wikipedia",
+    }))
+    .filter((match) => match.title.length <= 160);
+}
+
+function resetLookup() {
+  clearTimeout(lookupTimer);
+  lookupRequest?.abort();
+  lookupRequest = null;
+  $("lookup-results").replaceChildren();
+  $("lookup-results").hidden = true;
+  $("lookup-status").textContent = "";
+}
+
+function offerMatch(match) {
+  const item = document.createElement("li");
+  const button = document.createElement("button");
+  button.type = "button";
+  if (match.cover) {
+    const image = document.createElement("img");
+    image.alt = "";
+    image.referrerPolicy = "no-referrer";
+    showCover(image, match.cover);
+    button.append(image);
+  }
+  const label = document.createElement("span");
+  label.textContent = match.title;
+  const source = document.createElement("small");
+  source.textContent = match.source;
+  label.append(source);
+  button.append(label);
+  button.addEventListener("click", () => {
+    gameMatch = match;
+    fields.title.value = match.title;
+    resetLookup();
+    $("lookup-status").textContent = match.cover ? "Titel und Spielbild übernommen." : "Titel übernommen. Die Quelle hat kein Spielbild geliefert.";
+    fields.title.focus();
+  });
+  item.append(button);
+  $("lookup-results").append(item);
+}
+
+function scheduleLookup() {
+  resetLookup();
+  const title = fields.title.value.trim();
+  if (gameMatch && (title !== gameMatch.title || (fields.platform.value !== "pc" && gameMatch.cheapSharkId))) {
+    gameMatch = null;
+  }
+  if (normalizedTitle(title).length < 3) return;
+  const platform = fields.platform.value;
+  lookupTimer = setTimeout(async () => {
+    const request = new AbortController();
+    lookupRequest = request;
+    $("lookup-status").textContent = "Suche nach Spielen …";
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(8000)]);
+    const sources = platform === "pc" ? [searchPc, searchWikipedia] : [searchWikipedia];
+    const results = await Promise.allSettled(sources.map((search) => search(title, signal)));
+    if (lookupRequest !== request || !$("editor").open) return;
+    const matches = new Map();
+    for (const result of results) {
+      if (result.status !== "fulfilled") continue;
+      for (const match of result.value) {
+        const name = normalizedTitle(match.title);
+        const first = matches.get(name);
+        if (!first) matches.set(name, match);
+        else if (!first.cover && match.cover) matches.set(name, { ...first, cover: match.cover, wikiPhotoPage: match.wikiPhotoPage });
+      }
+    }
+    const suggestions = [...matches.values()].slice(0, 7);
+    suggestions.forEach(offerMatch);
+    $("lookup-results").hidden = !suggestions.length;
+    $("lookup-status").textContent = suggestions.length ? "Wähle einen Treffer für Titel und Spielbild." :
+      results.some((result) => result.status === "rejected") ?
+        "Die Suche ist gerade eingeschränkt. Du kannst den Titel manuell speichern." :
+        "Kein passender Treffer. Du kannst den Titel manuell speichern.";
+  }, 450);
+}
+
+async function loadPrice(game, button, quote) {
+  button.disabled = true;
+  quote.hidden = false;
+  quote.textContent = "Rufe PC-Preise ab …";
+  try {
+    let id = game.cheapSharkId;
+    if (!id) {
+      const exact = await getJson(cheapShark, { title: game.title, exact: "1", limit: "6" });
+      const matches = exact.filter((entry) => typeof entry.external === "string" &&
+        normalizedTitle(entry.external) === normalizedTitle(game.title) && providerId(entry.gameID));
+      if (matches.length !== 1) {
+        quote.textContent = "Kein eindeutiger PC-Preistreffer. Wähle den Titel in der Spiele-Suche aus oder prüfe den Shoplink.";
+        return;
+      }
+      id = matches[0].gameID;
+    }
+    const gameData = await getJson(cheapShark, { id });
+    const cheapest = (gameData.deals ?? [])
+      .filter((deal) => typeof deal.dealID === "string" && typeof deal.price === "string" &&
+        /^\d+(?:\.\d+)?$/.test(deal.price))
+      .reduce((best, deal) => best === null || Number(deal.price) < Number(best.price) ? deal : best, null);
+    if (!cheapest) {
+      quote.textContent = "CheapShark meldet derzeit keinen Preis für diesen Titel.";
+      return;
+    }
+    quote.textContent = usd.format(Number(cheapest.price)) + " (USA) · ";
+    const link = document.createElement("a");
+    link.href = "https://www.cheapshark.com/redirect?dealID=" + encodeURIComponent(cheapest.dealID);
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = "Angebot über CheapShark";
+    quote.append(link);
+  } catch {
+    quote.textContent = "Der Preis konnte gerade nicht abgerufen werden.";
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -291,6 +529,9 @@ function updatePurchase() {
 
 function openEditor(game) {
   form.reset();
+  resetLookup();
+  gameMatch = game ?? null;
+  if (game?.cover) $("lookup-status").textContent = "Spielbild gespeichert. Für einen neuen Treffer ändere den Titel.";
   $("form-error").hidden = true;
   editingId = game?.id ?? null;
   $("editor-heading").textContent = game ? "Spiel bearbeiten" : "Spiel hinzufügen";
@@ -317,11 +558,14 @@ form.addEventListener("submit", (event) => {
   event.preventDefault();
   const title = fields.title.value.trim();
   const url = fields.url.value.trim();
-  if (!title) return formError("Gib einen Titel ein.");
+  if (!title || title.length > 160) return formError("Gib einen Titel mit bis zu 160 Zeichen ein.");
   if (url && !isShopUrl(url)) return formError("Verwende einen Shoplink mit http:// oder https://.");
   const id = editingId ?? Array.from(crypto.getRandomValues(new Uint32Array(4)), (part) => part.toString(16).padStart(8, "0")).join("");
   const game = {
     id, title, url,
+    cover: gameMatch?.cover ?? "",
+    wikiPhotoPage: gameMatch?.wikiPhotoPage ?? "",
+    cheapSharkId: fields.platform.value === "pc" ? gameMatch?.cheapSharkId ?? "" : "",
     platform: fields.platform.value,
     status: fields.status.value,
     ownership: fields.ownership.value,
@@ -347,18 +591,57 @@ $("delete-game").addEventListener("click", () => {
 
 function updatePrompt() {
   const context = $("context").value.trim();
+  const excluded = $("prompt-exclude").value.trim() || "/";
+  const saleNotes = $("prompt-sale").value.trim();
+  const candidates = visibleGames().filter((game) => game.ownership === "owned" && isPlayableStatus(game));
+  const saleGames = games.filter((game) => game.ownership === "wish" && isPlayableStatus(game) &&
+    (game.saleOnly || game.target !== null) && matchesTitleAndPlatform(game))
+    .sort((a, b) => a.title.localeCompare(b.title, "de"));
+  const saleTitles = saleGames.map((game) => {
+    const requirements = game.target === null ? "" : " · höchstens " + money.format(game.target);
+    return "– " + game.title + " · " + platforms[game.platform] + requirements;
+  });
+  if (saleNotes) saleTitles.push("– " + saleNotes);
+
   const lines = [
-    "Wähle aus den unten aufgeführten Spielen genau einen Titel als mein nächstes Spiel.",
-    "Nutze unsere Regeln zur Spielauswahl mit Geheimkriterium. Begründe die Wahl kurz, ohne das aktuelle Kriterium zu verraten. Wenn du das Kriterium wechselst, löse das vorherige auf.",
+    "Das ist eine aktualisierte Liste. Suche das nächste Spiel aus.",
+    "",
+    "Meta-Regeln:",
+    "• Versuche einen bewussten Wechsel im Fokus zum vorherigen Spiel zu wählen (z. B. Genre, Spieltempo, Perspektive, kognitive Belastung, emotionaler Ton).",
+    "• Nutze ein geheimes Auswahlkriterium. Verrate es mir nicht.",
+    "• Wenn du das gleiche geheime Kriterium wie beim letzten Spiel nutzt, bleibt es weiterhin geheim.",
+    "• Wenn du ein anderes Kriterium nutzt, verrate mir das Kriterium des vorherigen Spiels (aber nicht das neue).",
+    "• Optional darfst du selten einen „Wildcard“-Pick wählen (ein Spiel, das nicht perfekt in das erkennbare Muster passt). Dieser Mechanismus soll für mich unsichtbar bleiben.",
+    "• Die übergeordnete Spielreise darf sich erst rückblickend erschließen und soll nicht vorhersagbar sein.",
+    "• Berücksichtige bei der Auswahl auch eine sinnvolle Abwechslung zwischen intensiven und entspannten Spielerfahrungen.",
+    "",
+    "Ausgabeformat:",
+    "1. Nenne das ausgewählte Spiel.",
+    "2. Gib mir eine kurze „Spielhaltung“ im Stil von:",
+    "",
+    "🎮 Modus",
+    "(z. B. Erleben / Ausleben / Vertiefen / Durchziehen / Erkunden)",
+    "",
+    "🧭 Haltung",
+    "3–4 kurze Sätze, die beschreiben, wie ich das Spiel erleben soll. Der Fokus soll auf Atmosphäre, Spielgefühl und bewusster Erfahrung liegen, nicht auf Optimierung.",
+    "",
+    "🏆 Trophäen-Hinweis",
+    "Eine kurze Einschätzung zur Rolle der Trophäen, z. B. ignorieren und einfach spielen, optional nebenbei mitnehmen, gute Gelegenheit für Platin oder Platin eher vermeiden (zu grindy / zu aufwendig). Die Einschätzung soll mir helfen, die richtige Erwartung zu setzen, ohne mich in eine Checkliste zu treiben. Falls es auf der Plattform keine Trophäen gibt, erwähne das kurz.",
+    "",
+    "3. Nenne mir zur Überprüfung das erste und das letzte Element der Kandidatenliste in der angegebenen Reihenfolge.",
+    "",
+    "Ausschluss: " + excluded,
   ];
-  if (view !== "play") {
-    lines.push("Berücksichtige den Besitz- und Spielstatus. Bei „nur im Angebot“ oder einem Wunschpreis darfst du einen Kauf erst empfehlen, wenn die genannte Bedingung bestätigt ist. Ein manuell erfasster Preis belegt kein aktuelles Angebot.");
+  if (saleTitles.length) {
+    lines.push("Wenn im Sale:", ...saleTitles, "Berücksichtige diese Optionen nur bei einem für Deutschland und die genannte Plattform bestätigten Angebot. Bei einem angegebenen Höchstpreis muss das Angebot auch diese Grenze einhalten.");
+  } else {
+    lines.push("Wenn im Sale: /");
   }
-  if (context) lines.push("", "Mein Kontext für heute", context);
-  lines.push("", "Kandidaten");
-  for (const game of visibleGames()) {
-    lines.push("– " + [game.title, platforms[game.platform], ownershipLabels[game.ownership], statuses[game.status], ...purchaseDetails(game)].join(" · "));
+  lines.push("", "Kandidatenliste");
+  for (const game of candidates) {
+    lines.push("– " + [game.title, platforms[game.platform], statuses[game.status]].join(" · "));
   }
+  if (context) lines.unshift(context, "");
   $("prompt-text").value = lines.join("\n");
   $("copy-feedback").textContent = "";
 }
@@ -366,12 +649,15 @@ function updatePrompt() {
 $("add").addEventListener("click", () => openEditor());
 $("cancel-edit").addEventListener("click", () => $("editor").close());
 fields.ownership.addEventListener("change", updatePurchase);
+fields.title.addEventListener("input", scheduleLookup);
+fields.platform.addEventListener("change", scheduleLookup);
+$("editor").addEventListener("close", resetLookup);
 $("open-prompt").addEventListener("click", () => {
   updatePrompt();
   $("prompt-dialog").showModal();
 });
 $("close-prompt").addEventListener("click", () => $("prompt-dialog").close());
-$("context").addEventListener("input", updatePrompt);
+for (const id of ["context", "prompt-exclude", "prompt-sale"]) $(id).addEventListener("input", updatePrompt);
 $("copy").addEventListener("click", async () => {
   try {
     await navigator.clipboard.writeText($("prompt-text").value);
