@@ -399,7 +399,7 @@ async function searchPc(title, signal) {
 async function searchWikipedia(title, signal) {
   const data = await getJson(wikipedia, { q: title + " video game", limit: "12" }, signal);
   const query = normalizedTitle(title);
-  return (data.pages ?? [])
+  const matches = (data.pages ?? [])
     .filter((page) => typeof page.title === "string" && normalizedTitle(page.title).includes(query) &&
       /video game|computer game|arcade game|videospiel/i.test(page.description ?? page.excerpt ?? ""))
     .map((page) => ({
@@ -408,7 +408,22 @@ async function searchWikipedia(title, signal) {
       wikiPhotoPage: providerId(String(page.id)),
       source: page.description ? "Wikipedia · " + page.description : "Wikipedia",
     }))
-    .filter((match) => match.title.length <= 160);
+    .filter((match) => match.title.length <= 160)
+    .slice(0, 7);
+  const missing = matches.filter((match) => !match.cover && match.wikiPhotoPage);
+  if (!missing.length) return matches;
+
+  try {
+    const images = await getJson("https://en.wikipedia.org/w/api.php", {
+      action: "query", prop: "pageimages", pageids: missing.map((match) => match.wikiPhotoPage).join("|"),
+      piprop: "thumbnail", pilicense: "any", pithumbsize: "480", format: "json", formatversion: "2", origin: "*",
+    }, signal);
+    const thumbnails = new Map((images.query?.pages ?? []).map((page) => [String(page.pageid), page.thumbnail?.source]));
+    for (const match of missing) match.cover = safeImage(thumbnails.get(match.wikiPhotoPage));
+  } catch {
+    // The title results remain usable if image lookup fails.
+  }
+  return matches;
 }
 
 function resetLookup() {
