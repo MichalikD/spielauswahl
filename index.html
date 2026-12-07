@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spieleauswahl</title>
+<style>
+  :root { color-scheme: light; --paper:#f5f2eb; --panel:#fffcf6; --ink:#302623; --muted:#6d5e59; --line:#ded5cb; --accent:#7b263e; --wash:#f3e5e9; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--paper); color:var(--ink); font:1rem/1.5 system-ui,sans-serif; }
+  main { max-width:1100px; margin:auto; padding:2.5rem clamp(1rem,4vw,3rem) 4rem; }
+  h1,h2 { margin:0; font-family:Georgia,serif; font-weight:normal; line-height:1.04; }
+  h1 { font-size:clamp(2.6rem,7vw,5rem); letter-spacing:-.055em; }
+  h2 { font-size:2rem; }
+  p { margin:.65rem 0; }
+  header,.toolbar,.filters,.actions,.card-top { display:flex; flex-wrap:wrap; gap:.65rem; align-items:center; }
+  header { border-bottom:1px solid var(--line); padding-bottom:1.55rem; justify-content:space-between; }
+  .toolbar { justify-content:space-between; margin:1.35rem 0 .85rem; }
+  .filters { border-bottom:1px solid var(--line); padding-bottom:.95rem; }
+  .filters input { flex:1 1 11rem; min-width:0; }
+  button,input,select,textarea { font:inherit; }
+  button,input,select,textarea { border:1px solid var(--line); border-radius:.45rem; color:inherit; padding:.54rem .75rem; background:var(--panel); }
+  input:not([type=checkbox]),textarea,dialog select { width:100%; }
+  button { cursor:pointer; font-weight:600; }
+  button:hover { border-color:var(--accent); color:var(--accent); }
+  button:disabled { opacity:.55; cursor:default; }
+  button.primary { background:var(--accent); color:white; border-color:var(--accent); }
+  button[aria-pressed=true] { color:var(--accent); background:var(--wash); border-color:var(--accent); }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+  .count,.muted,small { color:var(--muted); }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr)); gap:.8rem; }
+  article,.empty { background:var(--panel); border:1px solid var(--line); border-radius:.65rem; padding:1.15rem; overflow-wrap:anywhere; }
+  article { display:flex; flex-direction:column; gap:.5rem; }
+  article h3 { font:1.45rem/1.18 Georgia,serif; margin:0; }
+  article p { margin:0; }
+  .card-top { justify-content:space-between; }
+  .card-actions { margin-top:auto; padding-top:.35rem; }
+  .badge { background:var(--wash); color:var(--accent); border-radius:1rem; padding:.15rem .55rem; font-size:.84rem; }
+  a { color:var(--accent); }
+  .empty { padding:2rem; }
+  footer { margin-top:1.4rem; }
+  footer button { font-size:.88rem; }
+  dialog { width:min(37rem,calc(100% - 1.5rem)); max-height:calc(100% - 1.5rem); border:1px solid var(--line); border-radius:.75rem; padding:clamp(1rem,4vw,1.8rem); background:var(--panel); color:var(--ink); }
+  dialog::backdrop { background:#27182088; }
+  form,.dialog-body { display:grid; gap:.85rem; }
+  label { display:grid; gap:.25rem; }
+  .pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.65rem; }
+  fieldset { display:grid; gap:.7rem; border:1px solid var(--line); border-radius:.45rem; margin:0; }
+  .check { display:flex; align-items:center; gap:.4rem; }
+  textarea { resize:vertical; }
+  .error { color:var(--accent); }
+  [hidden] { display:none !important; }
+  @media(max-width:480px) { .pair { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Spieleauswahl</h1>
+    <button class="primary" id="add">+ Spiel hinzufügen</button>
+  </header>
+  <section aria-label="Spieleübersicht">
+    <div class="toolbar">
+      <div class="actions" aria-label="Ansicht">
+        <button data-view="play">Jetzt spielen</button>
+        <button data-view="wish">Wunschliste</button>
+        <button data-view="all">Alle Spiele</button>
+      </div>
+      <button id="open-prompt">Prompt für den Chat</button>
+    </div>
+    <div class="filters">
+      <input id="search" type="search" placeholder="Titel suchen" aria-label="Titel suchen">
+      <select id="platform" aria-label="Plattform">
+        <option value="">Alle Plattformen</option>
+      </select>
+      <select id="status" aria-label="Spielstatus">
+        <option value="">Alle Spielstatus</option>
+      </select>
+    </div>
+    <p class="count" id="count" aria-live="polite"></p>
+    <div class="cards" id="cards"></div>
+  </section>
+  <footer>
+    <div class="actions">
+      <button id="backup">Backup herunterladen</button>
+      <button id="restore">Backup importieren</button>
+      <input id="backup-file" type="file" accept=".json,application/json" hidden>
+    </div>
+    <p class="muted" id="storage-info">Deine Spiele werden in diesem Browser gespeichert.</p>
+    <p id="feedback" role="status"></p>
+  </footer>
+</main>
+
+<dialog id="editor" aria-labelledby="editor-heading">
+  <form id="game-form">
+    <h2 id="editor-heading">Spiel hinzufügen</h2>
+    <label>Titel <input name="title" required maxlength="160" autofocus></label>
+    <div class="pair">
+      <label>Plattform <select name="platform" required></select></label>
+      <label>Spielstatus <select name="status" required></select></label>
+    </div>
+    <label>Besitz <select name="ownership"><option value="owned">Im Besitz</option><option value="wish">Wunschliste</option></select></label>
+    <fieldset id="purchase">
+      <legend>Kauf</legend>
+      <label class="check"><input name="saleOnly" type="checkbox"> Nur im Angebot</label>
+      <div class="pair">
+        <label>Wunschpreis in € <input name="target" type="number" step=".01" min="0"></label>
+        <label>Shoppreis in € (manuell) <input name="price" type="number" step=".01" min="0"></label>
+      </div>
+    </fieldset>
+    <label>Shoplink <input type="url" name="url" placeholder="https://…" maxlength="2000"></label>
+    <p class="error" id="form-error" role="alert" hidden></p>
+    <div class="actions">
+      <button class="primary" type="submit">Speichern</button>
+      <button type="button" id="cancel-edit">Abbrechen</button>
+      <button type="button" id="delete-game" hidden>Löschen</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="prompt-dialog" aria-labelledby="prompt-heading">
+  <div class="dialog-body">
+    <h2 id="prompt-heading">Prompt für den Chat</h2>
+    <label>Dein Kontext für heute (optional)
+      <textarea id="context" rows="2" placeholder="Heute hätte ich gern etwas Kürzeres."></textarea>
+    </label>
+    <label>Vorschau <textarea id="prompt-text" rows="10" readonly></textarea></label>
+    <div class="actions">
+      <button class="primary" id="copy">Prompt kopieren</button>
+      <button id="close-prompt">Schließen</button>
+    </div>
+    <small id="copy-feedback" role="status"></small>
+  </div>
+</dialog>
+
+<template id="card">
+  <article>
+    <div class="card-top"><span class="badge"></span><span class="muted card-ownership"></span></div>
+    <h3></h3>
+    <p class="card-status"></p>
+    <p class="muted card-purchase" hidden></p>
+    <div class="actions card-actions">
+      <button class="edit">Bearbeiten</button>
+      <a target="_blank" rel="noopener noreferrer" hidden>Zum Shop</a>
+    </div>
+  </article>
+</template>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const platforms = { ps: "PlayStation", pc: "PC", switch: "Switch" };
+const statuses = { open: "Offen", started: "Angefangen", done: "Fertig", dropped: "Abgebrochen" };
+const ownershipLabels = { owned: "Im Besitz", wish: "Wunschliste" };
+const money = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
+const key = "spieleauswahl.v1";
+const form = $("game-form");
+const fields = form.elements;
+const viewButtons = [...document.querySelectorAll("[data-view]")];
+let games = [];
+let view = "play";
+let editingId = null;
+
+function addOptions(select, options) {
+  for (const [value, label] of Object.entries(options)) select.add(new Option(label, value));
+}
+
+addOptions($("platform"), platforms);
+addOptions(fields.platform, platforms);
+addOptions($("status"), statuses);
+addOptions(fields.status, statuses);
+
+function isShopUrl(value) {
+  try {
+    const url = new URL(value);
+    return ["https:", "http:"].includes(url.protocol);
+  } catch {
+    return false;
+  }
+}
+
+function parseBackup(raw) {
+  const data = JSON.parse(raw);
+  if (!data || data.version !== 1 || !Array.isArray(data.games)) throw new Error("Unbekanntes Backup-Format.");
+  const ids = new Set();
+  const isAmount = (value) => value === null || (Number.isFinite(value) && value >= 0);
+  return data.games.map((game) => {
+    if (!game || typeof game.id !== "string" || !game.id || ids.has(game.id) ||
+        typeof game.title !== "string" || !game.title.trim() || game.title.length > 160 ||
+        !Object.hasOwn(platforms, game.platform) || !Object.hasOwn(statuses, game.status) ||
+        !Object.hasOwn(ownershipLabels, game.ownership) || typeof game.saleOnly !== "boolean" ||
+        !isAmount(game.target) || !isAmount(game.price) ||
+        typeof game.url !== "string" || game.url.length > 2000 || (game.url && !isShopUrl(game.url))) {
+      throw new Error("Das Backup enthält ungültige Spieldaten.");
+    }
+    ids.add(game.id);
+    const { id, title, platform, status, ownership, saleOnly, target, price, url } = game;
+    return { id, title, platform, status, ownership, saleOnly, target, price, url };
+  });
+}
+
+function serialize(list) {
+  return JSON.stringify({ version: 1, games: list }, null, 2);
+}
+
+let originalStorageUnreadable = false;
+try {
+  const raw = localStorage.getItem(key);
+  if (raw !== null) games = parseBackup(raw);
+} catch {
+  originalStorageUnreadable = true;
+  $("storage-info").textContent = "Der vorhandene Browserspeicher konnte nicht geladen werden. Änderungen bleiben bis zum Schließen der Seite im Arbeitsspeicher. Sichere sie bei Bedarf als Backup.";
+}
+
+function save(next, message, replaceUnreadable = false) {
+  if (!originalStorageUnreadable || replaceUnreadable) {
+    try {
+      localStorage.setItem(key, serialize(next));
+      originalStorageUnreadable = false;
+      $("storage-info").textContent = "Deine Spiele werden in diesem Browser gespeichert.";
+    } catch {
+      $("storage-info").textContent = "Der Browser konnte die Änderungen nicht speichern. Lade ein Backup herunter, bevor du die Seite schließt.";
+    }
+  }
+  games = next;
+  $("feedback").textContent = message;
+  render();
+}
+
+function visibleGames() {
+  const query = $("search").value.trim().toLocaleLowerCase("de");
+  const platform = $("platform").value;
+  const status = $("status").value;
+  return games.filter((game) => {
+    if (view === "play" && (game.ownership !== "owned" || !["open", "started"].includes(game.status))) return false;
+    if (view === "wish" && game.ownership !== "wish") return false;
+    return (!platform || game.platform === platform) && (!status || game.status === status) &&
+      game.title.toLocaleLowerCase("de").includes(query);
+  }).sort((a, b) => a.title.localeCompare(b.title, "de"));
+}
+
+function purchaseDetails(game) {
+  if (game.ownership !== "wish") return [];
+  const details = [];
+  if (game.saleOnly) details.push("Nur im Angebot");
+  if (game.target !== null) details.push("Wunschpreis " + money.format(game.target));
+  if (game.price !== null) details.push("Shoppreis (manuell) " + money.format(game.price));
+  return details;
+}
+
+function render() {
+  const list = visibleGames();
+  for (const button of viewButtons) button.setAttribute("aria-pressed", String(button.dataset.view === view));
+  $("count").textContent = list.length === 1 ? "1 Spiel" : list.length + " Spiele";
+  $("open-prompt").disabled = list.length === 0;
+  const cards = $("cards");
+  cards.replaceChildren();
+  if (!list.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty muted";
+    empty.textContent = games.length ? "Keine Spiele in dieser Ansicht. Ändere die Filter oder wechsle die Ansicht." : "Füge dein erstes Spiel hinzu.";
+    cards.append(empty);
+  }
+  for (const game of list) {
+    const card = $("card").content.cloneNode(true);
+    card.querySelector("h3").textContent = game.title;
+    card.querySelector(".badge").textContent = platforms[game.platform];
+    card.querySelector(".card-ownership").textContent = ownershipLabels[game.ownership];
+    card.querySelector(".card-status").textContent = statuses[game.status];
+    const purchase = purchaseDetails(game);
+    if (purchase.length) {
+      const field = card.querySelector(".card-purchase");
+      field.hidden = false;
+      field.textContent = purchase.join(" · ");
+    }
+    const edit = card.querySelector(".edit");
+    edit.setAttribute("aria-label", game.title + " bearbeiten");
+    edit.addEventListener("click", () => openEditor(game));
+    if (game.url) {
+      const link = card.querySelector("a");
+      link.href = game.url;
+      link.hidden = false;
+    }
+    cards.append(card);
+  }
+}
+
+function updatePurchase() {
+  $("purchase").hidden = fields.ownership.value !== "wish";
+}
+
+function openEditor(game) {
+  form.reset();
+  $("form-error").hidden = true;
+  editingId = game?.id ?? null;
+  $("editor-heading").textContent = game ? "Spiel bearbeiten" : "Spiel hinzufügen";
+  $("delete-game").hidden = !game;
+  if (game) {
+    for (const name of ["title", "platform", "status", "ownership", "url"]) fields[name].value = game[name];
+    fields.target.value = game.target ?? "";
+    fields.price.value = game.price ?? "";
+    fields.saleOnly.checked = game.saleOnly;
+  } else {
+    fields.ownership.value = view === "wish" ? "wish" : "owned";
+    if ($("platform").value) fields.platform.value = $("platform").value;
+  }
+  updatePurchase();
+  $("editor").showModal();
+}
+
+function formError(message) {
+  $("form-error").textContent = message;
+  $("form-error").hidden = false;
+}
+
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const title = fields.title.value.trim();
+  const url = fields.url.value.trim();
+  if (!title) return formError("Gib einen Titel ein.");
+  if (url && !isShopUrl(url)) return formError("Verwende einen Shoplink mit http:// oder https://.");
+  const id = editingId ?? Array.from(crypto.getRandomValues(new Uint32Array(4)), (part) => part.toString(16).padStart(8, "0")).join("");
+  const game = {
+    id, title, url,
+    platform: fields.platform.value,
+    status: fields.status.value,
+    ownership: fields.ownership.value,
+    saleOnly: fields.saleOnly.checked,
+    target: fields.target.value === "" ? null : fields.target.valueAsNumber,
+    price: fields.price.value === "" ? null : fields.price.valueAsNumber,
+  };
+  const next = editingId ? games.map((item) => item.id === game.id ? game : item) : [...games, game];
+  $("editor").close();
+  save(next, title + " gespeichert.");
+  if (!visibleGames().some((item) => item.id === game.id)) {
+    $("feedback").textContent += " Das Spiel ist unter „Alle Spiele“ zu finden.";
+  }
+});
+
+$("delete-game").addEventListener("click", () => {
+  const game = games.find((item) => item.id === editingId);
+  if (game && confirm("„" + game.title + "“ löschen?")) {
+    $("editor").close();
+    save(games.filter((item) => item.id !== game.id), game.title + " gelöscht.");
+  }
+});
+
+function updatePrompt() {
+  const context = $("context").value.trim();
+  const lines = [
+    "Wähle aus den unten aufgeführten Spielen genau einen Titel als mein nächstes Spiel.",
+    "Nutze unsere Regeln zur Spielauswahl mit Geheimkriterium. Begründe die Wahl kurz, ohne das aktuelle Kriterium zu verraten. Wenn du das Kriterium wechselst, löse das vorherige auf.",
+  ];
+  if (view !== "play") {
+    lines.push("Berücksichtige den Besitz- und Spielstatus. Bei „nur im Angebot“ oder einem Wunschpreis darfst du einen Kauf erst empfehlen, wenn die genannte Bedingung bestätigt ist. Ein manuell erfasster Preis belegt kein aktuelles Angebot.");
+  }
+  if (context) lines.push("", "Mein Kontext für heute", context);
+  lines.push("", "Kandidaten");
+  for (const game of visibleGames()) {
+    lines.push("– " + [game.title, platforms[game.platform], ownershipLabels[game.ownership], statuses[game.status], ...purchaseDetails(game)].join(" · "));
+  }
+  $("prompt-text").value = lines.join("\n");
+  $("copy-feedback").textContent = "";
+}
+
+$("add").addEventListener("click", () => openEditor());
+$("cancel-edit").addEventListener("click", () => $("editor").close());
+fields.ownership.addEventListener("change", updatePurchase);
+$("open-prompt").addEventListener("click", () => {
+  updatePrompt();
+  $("prompt-dialog").showModal();
+});
+$("close-prompt").addEventListener("click", () => $("prompt-dialog").close());
+$("context").addEventListener("input", updatePrompt);
+$("copy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText($("prompt-text").value);
+    $("copy-feedback").textContent = "Kopiert.";
+  } catch {
+    $("prompt-text").focus();
+    $("prompt-text").select();
+    $("copy-feedback").textContent = "Der Prompt ist markiert. Kopiere ihn mit Strg+C oder ⌘C.";
+  }
+});
+
+$("backup").addEventListener("click", () => {
+  const url = URL.createObjectURL(new Blob([serialize(games)], { type: "application/json" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "spieleauswahl-backup.json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+
+$("restore").addEventListener("click", () => $("backup-file").click());
+$("backup-file").addEventListener("change", async (event) => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  if (!file) return;
+  let imported;
+  try {
+    imported = parseBackup(await file.text());
+  } catch (error) {
+    $("feedback").textContent = "Backup konnte nicht importiert werden. " + error.message;
+    return;
+  }
+  if ((games.length || originalStorageUnreadable) && !confirm("Die aktuelle Liste durch dieses Backup ersetzen?")) return;
+  view = "all";
+  $("search").value = $("platform").value = $("status").value = "";
+  save(imported, "Backup importiert.", true);
+});
+
+for (const button of viewButtons) button.addEventListener("click", () => {
+  view = button.dataset.view;
+  $("status").value = "";
+  render();
+});
+$("search").addEventListener("input", render);
+$("platform").addEventListener("change", render);
+$("status").addEventListener("change", render);
+render();
+</script>
+</body>
+</html>
