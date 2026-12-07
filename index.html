@@ -5,61 +5,98 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Spieleauswahl</title>
 <style>
-  :root { color-scheme: light; --paper:#f5f2eb; --panel:#fffcf6; --ink:#302623; --muted:#6d5e59; --line:#ded5cb; --accent:#7b263e; --wash:#f3e5e9; }
+  :root {
+    color-scheme: dark;
+    --paper:#171620;
+    --panel:#22212d;
+    --field:#1b1a25;
+    --ink:#faf7ff;
+    --muted:#b7b2c8;
+    --line:#39364b;
+    --accent:#dfc7ff;
+    --wash:#30263e;
+    --danger:#ffb5ad;
+  }
   * { box-sizing:border-box; }
   body { margin:0; background:var(--paper); color:var(--ink); font:1rem/1.5 system-ui,sans-serif; }
-  main { max-width:1100px; margin:auto; padding:2.5rem clamp(1rem,4vw,3rem) 4rem; }
-  h1,h2 { margin:0; font-family:Georgia,serif; font-weight:normal; line-height:1.04; }
-  h1 { font-size:clamp(2.6rem,7vw,5rem); letter-spacing:-.055em; }
-  h2 { font-size:2rem; }
-  p { margin:.65rem 0; }
-  header,.toolbar,.filters,.actions,.card-top { display:flex; flex-wrap:wrap; gap:.65rem; align-items:center; }
-  header { border-bottom:1px solid var(--line); padding-bottom:1.55rem; justify-content:space-between; }
-  .toolbar { justify-content:space-between; margin:1.35rem 0 .85rem; }
-  .filters { border-bottom:1px solid var(--line); padding-bottom:.95rem; }
-  .filters input { flex:1 1 11rem; min-width:0; }
+  main { max-width:1660px; margin:auto; padding:2.5rem clamp(1rem, 3.5vw, 3.5rem) 2rem; }
+  h1,h2,h3,p { margin:0; }
+  h1 { font-size:clamp(2rem,4vw,3.8rem); line-height:1; letter-spacing:-.055em; }
+  h2 { font-size:1.55rem; line-height:1.14; letter-spacing:-.025em; }
+  header,.toolbar,.actions { display:flex; flex-wrap:wrap; gap:.65rem; align-items:center; }
+  header { gap:1rem; justify-content:space-between; padding-bottom:1.4rem; border-bottom:1px solid var(--line); }
+  .toolbar { justify-content:space-between; margin:1.2rem 0 1.15rem; }
+  .views { background:var(--field); border:1px solid var(--line); border-radius:.8rem; gap:.15rem; padding:.2rem; }
+  .views button { border-color:transparent; background:transparent; color:var(--muted); font-size:.9rem; }
+  .views button[aria-pressed=true] { border-color:transparent; background:var(--wash); color:var(--accent); }
+  .overview { display:grid; grid-template-areas:"games filters"; grid-template-columns:minmax(0,1fr) clamp(12rem,18vw,16rem); gap:clamp(1rem,2.4vw,2.5rem); align-items:start; }
+  .games { grid-area:games; min-width:0; }
+  .filters { grid-area:filters; display:grid; gap:.9rem; padding:1.1rem; border:1px solid var(--line); border-radius:1rem; background:var(--panel); }
+  .filters h2 { font-size:1.05rem; }
+  .filters label { font-size:.84rem; color:var(--muted); }
+  .filters select { width:100%; min-width:0; }
   button,input,select,textarea { font:inherit; }
-  button,input,select,textarea { border:1px solid var(--line); border-radius:.45rem; color:inherit; padding:.54rem .75rem; background:var(--panel); }
+  button,input,select,textarea { border:1px solid var(--line); border-radius:.55rem; color:var(--ink); padding:.55rem .75rem; background:var(--field); }
   input:not([type=checkbox]),textarea,dialog select { width:100%; }
-  button { cursor:pointer; font-weight:600; }
-  button:hover { border-color:var(--accent); color:var(--accent); }
+  button { cursor:pointer; font-weight:650; }
+  button:hover:not(:disabled) { border-color:var(--accent); color:var(--accent); }
   button:disabled { opacity:.55; cursor:default; }
-  button.primary { background:var(--accent); color:white; border-color:var(--accent); }
-  button[aria-pressed=true] { color:var(--accent); background:var(--wash); border-color:var(--accent); }
+  button.primary { background:var(--accent); color:#251235; border-color:var(--accent); }
+  button.primary:hover:not(:disabled) { background:#eee0ff; color:#251235; }
   :focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
   .count,.muted,small { color:var(--muted); }
-  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr)); gap:.8rem; }
-  article,.empty { background:var(--panel); border:1px solid var(--line); border-radius:.65rem; padding:1.15rem; overflow-wrap:anywhere; }
-  article { display:flex; flex-direction:column; gap:.5rem; }
-  article h3 { font:1.45rem/1.18 Georgia,serif; margin:0; }
-  article p { margin:0; }
-  .card-top { justify-content:space-between; }
-  .card-actions { margin-top:auto; padding-top:.35rem; }
-  .cover { display:block; width:100%; aspect-ratio:16/9; object-fit:contain; border-radius:.4rem; background:var(--paper); }
-  .cover-credit { font-size:.8rem; align-self:flex-start; }
+  .count { margin:0 0 .65rem; font-size:.85rem; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,9.75rem),1fr)); gap:1.8rem 1rem; align-items:start; }
+  article { display:grid; gap:.42rem; min-width:0; overflow-wrap:anywhere; }
+  article h3 { font-size:1rem; line-height:1.24; letter-spacing:-.015em; }
+  .cover-frame {
+    position:relative; isolation:isolate; display:grid; place-items:center; aspect-ratio:3/4; overflow:hidden;
+    border:1px solid var(--line); border-radius:.8rem; color:var(--muted);
+    background:radial-gradient(ellipse at 85% 13%,#4c3b64,transparent 58%),linear-gradient(145deg,#2c263d,#191824);
+  }
+  .cover-placeholder { font-size:.83rem; }
+  .cover { position:absolute; inset:0; display:block; width:100%; height:100%; object-fit:contain; }
+  .cover.is-portrait { object-fit:cover; }
+  .card-heading { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:.35rem; padding-top:.14rem; }
+  .edit { border-color:transparent; background:transparent; color:var(--muted); padding:0 .36rem; min-height:1.55rem; line-height:1; font-size:1.1rem; }
+  .card-meta { display:flex; flex-wrap:wrap; align-items:center; gap:.22rem .45rem; color:var(--muted); font-size:.78rem; }
+  .badge { color:var(--accent); background:var(--wash); border-radius:.38rem; padding:.08rem .36rem; }
+  .card-purchase,.card-details,.quote { font-size:.8rem; }
+  .card-details summary { width:fit-content; cursor:pointer; color:var(--accent); }
+  .detail-actions { display:grid; justify-items:start; gap:.38rem; margin-top:.4rem; }
+  .price-check { font-size:.8rem; padding:.35rem .5rem; }
+  .quote { margin-top:.35rem; }
+  a { color:var(--accent); }
+  .empty { grid-column:1/-1; padding:1.5rem; border:1px dashed var(--line); border-radius:.8rem; }
+  footer { margin-top:2rem; padding-top:1rem; display:grid; gap:.45rem; border-top:1px solid var(--line); font-size:.85rem; }
+  #feedback:empty { display:none; }
+  dialog { width:min(38rem,calc(100% - 1.5rem)); max-height:calc(100% - 1.5rem); border:1px solid var(--line); border-radius:1rem; padding:clamp(1rem,4vw,1.8rem); background:var(--panel); color:var(--ink); }
+  dialog::backdrop { background:#0b0a12b8; }
+  form,.dialog-body { display:grid; gap:.85rem; }
+  label { display:grid; gap:.28rem; }
+  .pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.65rem; }
+  fieldset { display:grid; gap:.7rem; border:1px solid var(--line); border-radius:.55rem; margin:0; }
+  .check { display:flex; align-items:center; gap:.4rem; }
+  textarea { resize:vertical; }
+  .error { color:var(--danger); }
   .lookup { display:grid; gap:.3rem; }
   .lookup-list { display:grid; gap:.3rem; margin:0; padding:0; list-style:none; max-height:15rem; overflow:auto; }
   .lookup-list button { width:100%; display:flex; align-items:center; gap:.6rem; text-align:left; }
   .lookup-list small { display:block; font-weight:normal; }
   .lookup-list img { width:2.5rem; height:2.5rem; object-fit:contain; }
-  .quote { font-size:.9rem; }
-  .shop-actions a { font-size:.9rem; }
-  .badge { background:var(--wash); color:var(--accent); border-radius:1rem; padding:.15rem .55rem; font-size:.84rem; }
-  a { color:var(--accent); }
-  .empty { padding:2rem; }
-  footer { margin-top:1.4rem; }
-  footer button { font-size:.88rem; }
-  dialog { width:min(37rem,calc(100% - 1.5rem)); max-height:calc(100% - 1.5rem); border:1px solid var(--line); border-radius:.75rem; padding:clamp(1rem,4vw,1.8rem); background:var(--panel); color:var(--ink); }
-  dialog::backdrop { background:#27182088; }
-  form,.dialog-body { display:grid; gap:.85rem; }
-  label { display:grid; gap:.25rem; }
-  .pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.65rem; }
-  fieldset { display:grid; gap:.7rem; border:1px solid var(--line); border-radius:.45rem; margin:0; }
-  .check { display:flex; align-items:center; gap:.4rem; }
-  textarea { resize:vertical; }
-  .error { color:var(--accent); }
   [hidden] { display:none !important; }
-  @media(max-width:480px) { .pair { grid-template-columns:1fr; } }
+  @media(max-width:760px) {
+    .overview { grid-template-areas:"filters" "games"; grid-template-columns:minmax(0,1fr); gap:.85rem; }
+    .filters { grid-template-columns:repeat(3,minmax(0,1fr)); gap:.55rem; padding:.75rem; }
+    .filters h2 { grid-column:1/-1; }
+  }
+  @media(max-width:460px) {
+    .cards { grid-template-columns:repeat(2,minmax(0,1fr)); gap:1.3rem .65rem; }
+    .filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .filters .filter-title { grid-column:1/-1; }
+    .filters input,.filters select { padding-inline:.4rem; font-size:.86rem; }
+    .pair { grid-template-columns:1fr; }
+  }
 </style>
 </head>
 <body>
@@ -70,24 +107,29 @@
   </header>
   <section aria-label="Spieleübersicht">
     <div class="toolbar">
-      <div class="actions" aria-label="Ansicht">
+      <div class="actions views" aria-label="Ansicht">
         <button data-view="play">Jetzt spielen</button>
         <button data-view="wish">Wunschliste</button>
         <button data-view="all">Alle Spiele</button>
       </div>
       <button id="open-prompt">Prompt für den Chat</button>
     </div>
-    <div class="filters">
-      <input id="search" type="search" placeholder="Titel suchen" aria-label="Titel suchen">
-      <select id="platform" aria-label="Plattform">
-        <option value="">Alle Plattformen</option>
-      </select>
-      <select id="status" aria-label="Spielstatus">
-        <option value="">Alle Spielstatus</option>
-      </select>
+    <div class="overview">
+      <aside class="filters" aria-labelledby="filter-heading">
+        <h2 id="filter-heading">Filter</h2>
+        <label class="filter-title">Titel <input id="search" type="search" placeholder="Titel suchen"></label>
+        <label>Plattform
+          <select id="platform"><option value="">Alle Plattformen</option></select>
+        </label>
+        <label>Spielstatus
+          <select id="status"><option value="">Alle Spielstatus</option></select>
+        </label>
+      </aside>
+      <div class="games">
+        <p class="count" id="count" aria-live="polite"></p>
+        <div class="cards" id="cards"></div>
+      </div>
     </div>
-    <p class="count" id="count" aria-live="polite"></p>
-    <div class="cards" id="cards"></div>
   </section>
   <footer>
     <div class="actions">
@@ -154,21 +196,30 @@
 
 <template id="card">
   <article>
-    <img class="cover" alt="" loading="lazy" referrerpolicy="no-referrer" hidden>
-    <a class="muted cover-credit" target="_blank" rel="noopener noreferrer" hidden>Bildquelle</a>
-    <div class="card-top"><span class="badge"></span><span class="muted card-ownership"></span></div>
-    <h3></h3>
-    <p class="card-status"></p>
+    <div class="cover-frame">
+      <span class="cover-placeholder">Kein Cover</span>
+      <img class="cover" alt="" loading="lazy" referrerpolicy="no-referrer" hidden>
+    </div>
+    <div class="card-heading">
+      <h3></h3>
+      <button class="edit" type="button" title="Bearbeiten">⋯</button>
+    </div>
+    <div class="card-meta">
+      <span class="badge"></span>
+      <span class="card-status"></span>
+      <span class="card-ownership"></span>
+    </div>
     <p class="muted card-purchase" hidden></p>
-    <div class="actions card-actions">
-      <button class="edit">Bearbeiten</button>
-      <a class="shop-link" target="_blank" rel="noopener noreferrer" hidden>Zum Shop</a>
-    </div>
-    <div class="actions shop-actions" hidden>
-      <button class="price-check" hidden>US-Preise abrufen</button>
-      <a class="compare-link" href="https://www.dekudeals.com/?country=de" target="_blank" rel="noopener noreferrer">Deku Deals (DE)</a>
-    </div>
-    <p class="quote muted" role="status" hidden></p>
+    <details class="card-details" hidden>
+      <summary>Links und Preise</summary>
+      <div class="detail-actions">
+        <a class="shop-link" target="_blank" rel="noopener noreferrer" hidden>Zum Shop</a>
+        <button class="price-check" hidden>US-Preise abrufen</button>
+        <a class="compare-link" href="https://www.dekudeals.com/?country=de" target="_blank" rel="noopener noreferrer" hidden>Deku Deals (DE)</a>
+        <a class="muted cover-credit" target="_blank" rel="noopener noreferrer" hidden>Bildquelle</a>
+      </div>
+      <p class="quote muted" role="status" hidden></p>
+    </details>
   </article>
 </template>
 
@@ -340,24 +391,33 @@ function render() {
     const edit = card.querySelector(".edit");
     edit.setAttribute("aria-label", game.title + " bearbeiten");
     edit.addEventListener("click", () => openEditor(game));
+    const details = card.querySelector(".card-details");
     if (game.cover) {
       const image = card.querySelector(".cover");
-      showCover(image, game.cover);
+      const placeholder = card.querySelector(".cover-placeholder");
+      image.addEventListener("load", () => {
+        image.classList.toggle("is-portrait", image.naturalWidth / image.naturalHeight < 0.9);
+        placeholder.hidden = true;
+      }, { once: true });
+      showCover(image, game.cover, steamPortrait(game.cover));
       if (game.wikiPhotoPage) {
         const credit = card.querySelector(".cover-credit");
         credit.href = "https://en.wikipedia.org/?curid=" + game.wikiPhotoPage;
         credit.hidden = false;
-        image.addEventListener("error", () => { credit.hidden = true; }, { once: true });
+        details.hidden = false;
       }
     }
     if (game.url) {
       const link = card.querySelector(".shop-link");
       link.href = game.url;
       link.hidden = false;
+      details.hidden = false;
     }
     if (game.ownership === "wish") {
-      card.querySelector(".shop-actions").hidden = false;
-      card.querySelector(".compare-link").setAttribute("aria-label", "Deutsche Preise für " + game.title + " bei Deku Deals nachschlagen");
+      details.hidden = false;
+      const comparison = card.querySelector(".compare-link");
+      comparison.hidden = false;
+      comparison.setAttribute("aria-label", "Deutsche Preise für " + game.title + " bei Deku Deals nachschlagen");
       if (game.platform === "pc") {
         const button = card.querySelector(".price-check");
         const quote = card.querySelector(".quote");
@@ -379,9 +439,19 @@ async function getJson(endpoint, params, signal = AbortSignal.timeout(8000)) {
   return json;
 }
 
-function showCover(image, cover) {
-  image.addEventListener("error", () => { image.hidden = true; }, { once: true });
-  image.src = cover;
+function steamPortrait(cover) {
+  const match = cover.match(/^https:\/\/[^/]+\.steamstatic\.com\/.*?apps\/(\d+)\//);
+  return match ? "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/" + match[1] + "/library_600x900.jpg" : "";
+}
+
+function showCover(image, cover, preferred = "") {
+  const hideImage = () => { image.hidden = true; };
+  image.addEventListener("error", () => {
+    if (!preferred || preferred === cover) return hideImage();
+    image.addEventListener("error", hideImage, { once: true });
+    image.src = cover;
+  }, { once: true });
+  image.src = preferred || cover;
   image.hidden = false;
 }
 
