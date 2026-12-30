@@ -159,6 +159,8 @@
     <fieldset id="purchase">
       <legend>Kauf</legend>
       <label class="check"><input name="saleOnly" type="checkbox"> Nur im Angebot</label>
+      <label>Auf Abo warten (optional) <input name="subscription" placeholder="z. B. PS Plus" maxlength="80"></label>
+      <small>Mit Abo und Preisbedingung kommen beide Wege infrage. Die Preisbedingung gilt beim Kauf.</small>
       <div class="pair">
         <label>Wunschpreis in € <input name="target" type="number" step=".01" min="0"></label>
         <label>Shoppreis in € (manuell) <input name="price" type="number" step=".01" min="0"></label>
@@ -193,7 +195,7 @@
       <label>Ausschluss (optional) <input id="prompt-exclude" placeholder="z. B. Star Wars Outlaws"></label>
       <label>Weitere Titel nur im Sale (optional) <input id="prompt-sale" placeholder="z. B. Pragmata"></label>
     </div>
-    <small>Markierte Wunschlistentitel für die gewählten Plattformen erscheinen unter „Wenn im Sale“.</small>
+    <small>Titel aus deinem Besitz und deiner Wunschliste kommen in den Prompt. Deine Preis- und Abo-Bedingungen stehen beim jeweiligen Spiel.</small>
     <label>Vorschau <textarea id="prompt-text" rows="10" readonly></textarea></label>
     <div class="actions">
       <button class="primary" id="copy">Prompt kopieren</button>
@@ -301,6 +303,7 @@ function parseBackup(raw) {
         !Object.hasOwn(platforms, game.platform) || !Object.hasOwn(statuses, game.status) ||
         !Object.hasOwn(ownershipLabels, game.ownership) || typeof game.saleOnly !== "boolean" ||
         !isAmount(game.target) || !isAmount(game.price) ||
+        (game.subscription !== undefined && (typeof game.subscription !== "string" || game.subscription.length > 80)) ||
         typeof game.url !== "string" || game.url.length > 2000 || (game.url && !isShopUrl(game.url))) {
       throw new Error("Das Backup enthält ungültige Spieldaten.");
     }
@@ -308,6 +311,7 @@ function parseBackup(raw) {
     const { id, title, platform, status, ownership, saleOnly, target, price, url } = game;
     return {
       id, title, platform, status, ownership, saleOnly, target, price, url,
+      subscription: game.subscription?.trim() ?? "",
       cover: safeImage(game.cover),
       wikiPhotoPage: providerId(game.wikiPhotoPage),
       cheapSharkId: platform === "pc" ? providerId(game.cheapSharkId) : "",
@@ -368,6 +372,7 @@ function purchaseDetails(game) {
   const details = [];
   if (game.saleOnly) details.push("Nur im Angebot");
   if (game.target !== null) details.push("Wunschpreis " + money.format(game.target));
+  if (game.subscription) details.push(game.subscription + " abwarten");
   if (game.price !== null) details.push("Shoppreis (manuell) " + money.format(game.price));
   return details;
 }
@@ -376,9 +381,9 @@ function render() {
   const list = visibleGames();
   for (const button of viewButtons) button.setAttribute("aria-pressed", String(button.dataset.view === view));
   $("count").textContent = list.length === 1 ? "1 Spiel" : list.length + " Spiele";
-  const hasCandidates = view !== "wish" && promptCandidates(Object.keys(platforms)).length > 0;
+  const hasCandidates = promptCandidates(Object.keys(platforms)).length > 0;
   $("open-prompt").disabled = !hasCandidates;
-  $("open-prompt").title = hasCandidates ? "" : "In dieser Ansicht ist kein spielbarer Titel im Besitz.";
+  $("open-prompt").title = hasCandidates ? "" : "Es gibt keine offenen oder angefangenen Spiele für diesen Titel- und Statusfilter.";
   const cards = $("cards");
   cards.replaceChildren();
   if (!list.length) {
@@ -664,6 +669,7 @@ function openEditor(game) {
     fields.target.value = game.target ?? "";
     fields.price.value = game.price ?? "";
     fields.saleOnly.checked = game.saleOnly;
+    fields.subscription.value = game.subscription ?? "";
   } else {
     fields.ownership.value = view === "wish" ? "wish" : "owned";
     if ($("platform").value) fields.platform.value = $("platform").value;
@@ -693,6 +699,7 @@ form.addEventListener("submit", (event) => {
     status: fields.status.value,
     ownership: fields.ownership.value,
     saleOnly: fields.saleOnly.checked,
+    subscription: fields.subscription.value.trim(),
     target: fields.target.value === "" ? null : fields.target.valueAsNumber,
     price: fields.price.value === "" ? null : fields.price.valueAsNumber,
   };
@@ -714,9 +721,20 @@ $("delete-game").addEventListener("click", () => {
 
 function promptCandidates(selectedPlatforms) {
   const status = $("status").value;
-  return games.filter((game) => game.ownership === "owned" && isPlayableStatus(game) &&
-    matchesTitleFilter(game) && selectedPlatforms.includes(game.platform) && (!status || game.status === status))
+  return games.filter((game) => isPlayableStatus(game) && matchesTitleFilter(game) &&
+    selectedPlatforms.includes(game.platform) && (!status || game.status === status))
     .sort((a, b) => a.title.localeCompare(b.title, "de"));
+}
+
+function promptAvailability(game) {
+  if (game.ownership === "owned") return "Im Besitz";
+  const priceConditions = [];
+  if (game.saleOnly) priceConditions.push("im Sale");
+  if (game.target !== null) priceConditions.push("für höchstens " + money.format(game.target));
+  const options = [];
+  if (priceConditions.length) options.push("Kauf " + priceConditions.join(" und "));
+  if (game.subscription) options.push("in " + game.subscription + " enthalten");
+  return options.length ? "Wunschliste · Bedingung: " + options.join(" oder ") : "Wunschliste · Kauf möglich";
 }
 
 function updatePrompt() {
@@ -733,18 +751,12 @@ function updatePrompt() {
   const context = $("context").value.trim();
   const excluded = $("prompt-exclude").value.trim() || "/";
   const saleNotes = $("prompt-sale").value.trim();
-  const saleGames = games.filter((game) => game.ownership === "wish" && isPlayableStatus(game) &&
-    (game.saleOnly || game.target !== null) && matchesTitleFilter(game) && selectedPlatforms.includes(game.platform))
-    .sort((a, b) => a.title.localeCompare(b.title, "de"));
-  const saleTitles = saleGames.map((game) => {
-    const requirements = game.target === null ? "" : " · höchstens " + money.format(game.target);
-    return "– " + game.title + " · " + platforms[game.platform] + requirements;
-  });
-  if (saleNotes) saleTitles.push("– " + saleNotes);
-
   const lines = [
     "Das ist eine aktualisierte Liste. Suche das nächste Spiel aus.",
     "Verwende ausschließlich diese Plattformen: " + selectedPlatforms.map((id) => platforms[id]).join(", ") + ".",
+    "Titel mit „Wunschliste · Kauf möglich“ sind reguläre Kandidaten. Ich bin bereit, sie zum aktuellen Preis zu kaufen.",
+    "Bei Titeln mit Kauf- oder Abo-Bedingung prüfe, ob mindestens einer der angegebenen Wege aktuell in Deutschland für die genannte Plattform verfügbar ist. Für einen Kauf gelten alle beim Titel genannten Preisbedingungen gemeinsam.",
+    "Wähle einen bedingten Titel nur bei bestätigter Verfügbarkeit. Falls kein Kandidat infrage kommt, sag mir das kurz.",
     "",
     "Meta-Regeln:",
     "• Versuche einen bewussten Wechsel im Fokus zum vorherigen Spiel zu wählen (z. B. Genre, Spieltempo, Perspektive, kognitive Belastung, emotionaler Ton).",
@@ -772,14 +784,13 @@ function updatePrompt() {
     "",
     "Ausschluss: " + excluded,
   ];
-  if (saleTitles.length) {
-    lines.push("Wenn im Sale:", ...saleTitles, "Berücksichtige diese Optionen nur bei einem für Deutschland und die genannte Plattform bestätigten Angebot. Bei einem angegebenen Höchstpreis muss das Angebot auch diese Grenze einhalten.");
-  } else {
-    lines.push("Wenn im Sale: /");
+  if (saleNotes) {
+    lines.push("Zusätzliche Sale-Bedingung: " + saleNotes,
+      "Diese Titel sind nur bei einem bestätigten Kaufangebot in Deutschland auf einer ausgewählten Plattform zulässig. Diese Zusatzbedingung gilt auch, wenn der Titel in der Kandidatenliste steht.");
   }
   lines.push("", "Kandidatenliste");
   for (const game of candidates) {
-    lines.push("– " + [game.title, platforms[game.platform], statuses[game.status]].join(" · "));
+    lines.push("– " + [game.title, platforms[game.platform], statuses[game.status], promptAvailability(game)].join(" · "));
   }
   if (context) lines.unshift(context, "");
   $("prompt-text").value = lines.join("\n");
