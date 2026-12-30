@@ -388,9 +388,9 @@ function render() {
   const list = visibleGames();
   for (const button of viewButtons) button.setAttribute("aria-pressed", String(button.dataset.view === view));
   $("count").textContent = list.length === 1 ? "1 Spiel" : list.length + " Spiele";
-  const hasCandidates = promptCandidates(Object.keys(platforms)).length > 0;
-  $("open-prompt").disabled = !hasCandidates;
-  $("open-prompt").title = hasCandidates ? "" : "Für diesen Titel- und Statusfilter gibt es keine Spiele, die für den Prompt ausgewählt werden können.";
+  const hasPromptGames = promptGames(Object.keys(platforms)).length > 0;
+  $("open-prompt").disabled = !hasPromptGames;
+  $("open-prompt").title = hasPromptGames ? "" : "Für diesen Titel- und Statusfilter gibt es keine Spiele für den Prompt.";
   const cards = $("cards");
   cards.replaceChildren();
   if (!list.length) {
@@ -737,9 +737,9 @@ $("delete-game").addEventListener("click", () => {
   }
 });
 
-function promptCandidates(selectedPlatforms) {
+function promptGames(selectedPlatforms) {
   const status = $("status").value;
-  return games.filter((game) => !game.promptExcluded && isPlayableStatus(game) && matchesTitleFilter(game) &&
+  return games.filter((game) => isPlayableStatus(game) && matchesTitleFilter(game) &&
     selectedPlatforms.includes(game.platform) && (!status || game.status === status))
     .sort((a, b) => a.title.localeCompare(b.title, "de"));
 }
@@ -757,17 +757,23 @@ function promptAvailability(game) {
 
 function updatePrompt() {
   const selectedPlatforms = promptPlatforms.filter((input) => input.checked).map((input) => input.dataset.promptPlatform);
-  const candidates = promptCandidates(selectedPlatforms);
+  const selection = promptGames(selectedPlatforms);
+  const candidates = selection.filter((game) => !game.promptExcluded);
+  const excludedGames = selection.filter((game) => game.promptExcluded);
+  const exclusions = excludedGames.map((game) => "– " + game.title + " · " + platforms[game.platform]);
+  const manualExclusions = $("prompt-exclude").value.trim();
+  if (manualExclusions && manualExclusions !== "/") exclusions.push("– " + manualExclusions);
+  const exclusionSection = exclusions.length ? ["Ausschluss", ...exclusions] : [];
+
   $("prompt-count").textContent = candidates.length === 1 ? "1 Kandidat" :
     candidates.length ? candidates.length + " Kandidaten" : "Für diese Plattformauswahl gibt es keine Kandidaten.";
   $("copy").disabled = !candidates.length;
   $("copy-feedback").textContent = "";
   if (!candidates.length) {
-    $("prompt-text").value = "";
+    $("prompt-text").value = exclusionSection.join("\n");
     return;
   }
   const context = $("context").value.trim();
-  const excluded = $("prompt-exclude").value.trim() || "/";
   const saleNotes = $("prompt-sale").value.trim();
   const lines = [
     "Das ist eine aktualisierte Liste. Suche das nächste Spiel aus.",
@@ -799,11 +805,10 @@ function updatePrompt() {
     "Eine kurze Einschätzung zur Rolle der Trophäen, z. B. ignorieren und einfach spielen, optional nebenbei mitnehmen, gute Gelegenheit für Platin oder Platin eher vermeiden (zu grindy / zu aufwendig). Die Einschätzung soll mir helfen, die richtige Erwartung zu setzen, ohne mich in eine Checkliste zu treiben. Falls es auf der Plattform keine Trophäen gibt, erwähne das kurz.",
     "",
     "3. Nenne mir zur Überprüfung das erste und das letzte Element der Kandidatenliste in der angegebenen Reihenfolge.",
-    "",
-    "Ausschluss: " + excluded,
   ];
+  if (exclusionSection.length) lines.push("", ...exclusionSection);
   if (saleNotes) {
-    lines.push("Zusätzliche Sale-Bedingung: " + saleNotes,
+    lines.push("", "Zusätzliche Sale-Bedingung: " + saleNotes,
       "Diese Titel sind nur bei einem bestätigten Kaufangebot in Deutschland auf einer ausgewählten Plattform zulässig. Diese Zusatzbedingung gilt auch, wenn der Titel in der Kandidatenliste steht.");
   }
   lines.push("", "Kandidatenliste");
