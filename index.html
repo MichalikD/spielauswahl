@@ -59,6 +59,8 @@
   .cover.is-portrait { object-fit:cover; }
   .card-heading { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:.35rem; padding-top:.14rem; }
   .edit { border-color:transparent; background:transparent; color:var(--muted); padding:0 .36rem; min-height:1.55rem; line-height:1; font-size:1.1rem; }
+  .card-exclusion { color:var(--muted); font-size:.8rem; }
+  .card-exclusion input { margin:.18rem 0; }
   .card-meta { display:flex; flex-wrap:wrap; align-items:center; gap:.22rem .45rem; color:var(--muted); font-size:.78rem; }
   .badge { color:var(--accent); background:var(--wash); border-radius:.38rem; padding:.08rem .36rem; }
   .card-purchase,.card-details,.quote { font-size:.8rem; }
@@ -220,6 +222,9 @@
       <span class="card-status"></span>
       <span class="card-ownership"></span>
     </div>
+    <label class="check card-exclusion">
+      <input type="checkbox" class="prompt-excluded"> Vom Prompt ausschließen
+    </label>
     <p class="muted card-purchase" hidden></p>
     <details class="card-details" hidden>
       <summary>Links und Preise</summary>
@@ -303,6 +308,7 @@ function parseBackup(raw) {
         !Object.hasOwn(platforms, game.platform) || !Object.hasOwn(statuses, game.status) ||
         !Object.hasOwn(ownershipLabels, game.ownership) || typeof game.saleOnly !== "boolean" ||
         !isAmount(game.target) || !isAmount(game.price) ||
+        (game.promptExcluded !== undefined && typeof game.promptExcluded !== "boolean") ||
         (game.subscription !== undefined && (typeof game.subscription !== "string" || game.subscription.length > 80)) ||
         typeof game.url !== "string" || game.url.length > 2000 || (game.url && !isShopUrl(game.url))) {
       throw new Error("Das Backup enthält ungültige Spieldaten.");
@@ -312,6 +318,7 @@ function parseBackup(raw) {
     return {
       id, title, platform, status, ownership, saleOnly, target, price, url,
       subscription: game.subscription?.trim() ?? "",
+      promptExcluded: game.promptExcluded ?? false,
       cover: safeImage(game.cover),
       wikiPhotoPage: providerId(game.wikiPhotoPage),
       cheapSharkId: platform === "pc" ? providerId(game.cheapSharkId) : "",
@@ -383,7 +390,7 @@ function render() {
   $("count").textContent = list.length === 1 ? "1 Spiel" : list.length + " Spiele";
   const hasCandidates = promptCandidates(Object.keys(platforms)).length > 0;
   $("open-prompt").disabled = !hasCandidates;
-  $("open-prompt").title = hasCandidates ? "" : "Es gibt keine offenen oder angefangenen Spiele für diesen Titel- und Statusfilter.";
+  $("open-prompt").title = hasCandidates ? "" : "Für diesen Titel- und Statusfilter gibt es keine Spiele, die für den Prompt ausgewählt werden können.";
   const cards = $("cards");
   cards.replaceChildren();
   if (!list.length) {
@@ -404,6 +411,16 @@ function render() {
       field.hidden = false;
       field.textContent = purchase.join(" · ");
     }
+    const exclude = card.querySelector(".prompt-excluded");
+    exclude.id = "prompt-excluded-" + game.id;
+    exclude.checked = game.promptExcluded;
+    exclude.setAttribute("aria-label", game.title + " (" + platforms[game.platform] + ") vom Prompt ausschließen");
+    exclude.addEventListener("change", () => {
+      const next = games.map((item) => item.id === game.id ? { ...item, promptExcluded: exclude.checked } : item);
+      const message = exclude.checked ? " ist vom Prompt ausgeschlossen." : " kann wieder im Prompt erscheinen.";
+      save(next, game.title + message);
+      $(exclude.id)?.focus({ preventScroll: true });
+    });
     const edit = card.querySelector(".edit");
     edit.setAttribute("aria-label", game.title + " bearbeiten");
     edit.addEventListener("click", () => openEditor(game));
@@ -700,6 +717,7 @@ form.addEventListener("submit", (event) => {
     ownership: fields.ownership.value,
     saleOnly: fields.saleOnly.checked,
     subscription: fields.subscription.value.trim(),
+    promptExcluded: games.find((item) => item.id === editingId)?.promptExcluded ?? false,
     target: fields.target.value === "" ? null : fields.target.valueAsNumber,
     price: fields.price.value === "" ? null : fields.price.valueAsNumber,
   };
@@ -721,7 +739,7 @@ $("delete-game").addEventListener("click", () => {
 
 function promptCandidates(selectedPlatforms) {
   const status = $("status").value;
-  return games.filter((game) => isPlayableStatus(game) && matchesTitleFilter(game) &&
+  return games.filter((game) => !game.promptExcluded && isPlayableStatus(game) && matchesTitleFilter(game) &&
     selectedPlatforms.includes(game.platform) && (!status || game.status === status))
     .sort((a, b) => a.title.localeCompare(b.title, "de"));
 }
